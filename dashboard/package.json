@@ -1,0 +1,9 @@
+{
+  "name": "demography-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Демография Кожевниковского района — дашборд (обезличенные агрегаты)",
+  "scripts": {
+    "dev": "node server.js"
+  }
+}

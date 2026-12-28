@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Демография Кожевниковского района</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>Демография Кожевниковского района</h1>
+  <div class="sub">реестры ФЕРЗЛ · обезличенные агрегаты · <span id="slices-label"></span></div>
+</header>
+
+<nav id="tabs">
+  <button data-tab="overview" class="active">Обзор</button>
+  <button data-tab="np">Населённые пункты</button>
+  <button data-tab="compare">Сравнение лет</button>
+  <button data-tab="deaths">Смертность</button>
+  <button data-tab="migration">Миграция и рождаемость</button>
+</nav>
+
+<main>
+  <!-- ОБЗОР -->
+  <section id="tab-overview" class="tab active">
+    <div class="controls">
+      <label>Дата среза:
+        <select id="ov-slice"></select>
+      </label>
+      <label class="check"><input type="checkbox" id="ov-map-toggle"> показать карту района</label>
+    </div>
+    <div id="ov-map" class="map-wrap hidden">
+      <img src="assets/mat_obosn_1.jpg" alt="Карта Кожевниковского района">
+    </div>
+    <div id="ov-kpis" class="kpis"></div>
+    <div class="grid-2">
+      <div class="card">
+        <h2>Пирамида населения</h2>
+        <div id="ov-pyramid"></div>
+      </div>
+      <div class="card">
+        <h2>Населённые пункты (топ-15)</h2>
+        <div id="ov-topnp"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- НАСЕЛЁННЫЕ ПУНКТЫ -->
+  <section id="tab-np" class="tab">
+    <div class="controls">
+      <label>Населённый пункт:
+        <select id="np-select"></select>
+      </label>
+    </div>
+    <div id="np-kpis" class="kpis"></div>
+    <div class="grid-2">
+      <div class="card"><h2>Численность по срезам</h2><div id="np-trend"></div></div>
+      <div class="card"><h2>Пирамида (последний срез)</h2><div id="np-pyramid"></div></div>
+    </div>
+  </section>
+
+  <!-- СРАВНЕНИЕ ЛЕТ -->
+  <section id="tab-compare" class="tab">
+    <div class="card">
+      <h2>Численность по срезам</h2>
+      <div id="cmp-chart"></div>
+      <div id="cmp-table"></div>
+    </div>
+  </section>
+
+  <!-- СМЕРТНОСТЬ -->
+  <section id="tab-deaths" class="tab">
+    <div class="controls">
+      <label>Группировка:
+        <select id="dt-group">
+          <option value="mkb">причины (МКБ)</option>
+          <option value="age">возрастные группы</option>
+        </select>
+      </label>
+    </div>
+    <div id="dt-note" class="note"></div>
+    <div class="card"><h2>Умершие по годам</h2><div id="dt-chart"></div></div>
+  </section>
+
+  <!-- МИГРАЦИЯ -->
+  <section id="tab-migration" class="tab">
+    <div class="grid-2">
+      <div class="card"><h2>Прибыло / выбыло</h2><div id="mg-chart"></div></div>
+      <div class="card"><h2>Новые ЕНП (рождения и первичное прикрепление)</h2><div id="mg-births"></div></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  Источник: обезличенные агрегаты из реестров ФЕРЗЛ. Персональные данные не используются.
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
