@@ -17,6 +17,8 @@ document.querySelectorAll("#tabs button").forEach((b) => {
     document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
     b.classList.add("active");
     $("#tab-" + b.dataset.tab).classList.add("active");
+    if (b.dataset.tab === "prikaz") renderPrikaz();
+    if (b.dataset.tab === "fc") renderFcPyramid();
   });
 });
 
@@ -39,7 +41,7 @@ function text(s, x, y, str, anchor = "middle", size = 11, fill = "#64748b") {
 
 /* ---------- пирамида возрастов ---------- */
 const AGE_ORDER = ["0–4","5–9","10–14","15–19","20–24","25–29","30–34","35–39","40–44","45–49","50–54","55–59","60–64","65–69","70–74","75–79","80–84","85+"];
-function drawPyramid(container, rows, titleF = "женщины", titleM = "мужчины") {
+function drawPyramid(container, rows, titleF = "женщины", titleM = "мужчины", compact = false) {
   container.innerHTML = "";
   const byAge = {};
   for (const r of rows) {
@@ -49,19 +51,25 @@ function drawPyramid(container, rows, titleF = "женщины", titleM = "му�
   const ages = AGE_ORDER.filter((a) => byAge[a]);
   if (!ages.length) { container.textContent = "нет данных"; return; }
   const maxV = Math.max(...ages.map((a) => Math.max(byAge[a].m, byAge[a].f)), 1);
-  const W = 560, rowH = 22, gap = 4, H = ages.length * (rowH + gap) + 34, cx = W / 2;
+  const W = compact ? 620 : 560, rowH = compact ? 13 : 22, gap = compact ? 2 : 4;
+  const fs = compact ? 9 : 10, ft = compact ? 10 : 12;
+  const H = ages.length * (rowH + gap) + (compact ? 22 : 34), cx = W / 2;
   const half = (W - 140) / 2, scale = half / maxV;
   const s = svgRoot(W, H);
-  text(s, cx - half / 2, 14, titleF, "middle", 12, SEX_F);
-  text(s, cx + half / 2, 14, titleM, "middle", 12, SEX_M);
+  text(s, cx - half / 2, compact ? 11 : 14, titleF, "middle", ft, SEX_F);
+  text(s, cx + half / 2, compact ? 11 : 14, titleM, "middle", ft, SEX_M);
   ages.forEach((age, i) => {
-    const y = 22 + i * (rowH + gap);
+    const y = (compact ? 16 : 22) + i * (rowH + gap);
     const wf = byAge[age].f * scale, wm = byAge[age].m * scale;
     s.appendChild(svgEl("rect", { x: cx - wf, y, width: wf, height: rowH, fill: SEX_F, rx: 2 }));
     s.appendChild(svgEl("rect", { x: cx, y, width: wm, height: rowH, fill: SEX_M, rx: 2 }));
-    text(s, cx - wf - 6, y + rowH / 2 + 4, fmt(byAge[age].f), "end", 10, SEX_F);
-    text(s, cx + wm + 6, y + rowH / 2 + 4, fmt(byAge[age].m), "start", 10, SEX_M);
-    text(s, cx, y + rowH / 2 + 4, age, "middle", 10);
+    if (byAge[age].f > 0) text(s, cx - Math.max(wf, 30) - 4, y + rowH / 2 + 3, fmt(byAge[age].f), "end", fs, SEX_F);
+    if (byAge[age].m > 0) text(s, cx + Math.max(wm, 30) + 4, y + rowH / 2 + 3, fmt(byAge[age].m), "start", fs, SEX_M);
+    const ageT = text(s, cx, y + rowH / 2 + 3, age, "middle", fs);
+    ageT.setAttribute("stroke", "#ffffff");
+    ageT.setAttribute("stroke-width", compact ? 3 : 4);
+    ageT.setAttribute("paint-order", "stroke");
+    ageT.setAttribute("stroke-linejoin", "round");
   });
   container.appendChild(s);
 }
@@ -221,6 +229,41 @@ function renderNp(np) {
   drawTrend($("#np-trend"), pts);
   const rows = DATA.pyramids[slices[slices.length - 1]].filter((r) => r.np === np);
   drawPyramid($("#np-pyramid"), rows);
+  renderNpDeaths(np);
+  NP_FC_CURRENT = np;
+  $("#np-fc-year").value = 0;
+  renderNpFcPyramid();
+}
+
+/* смертность по НП: таблица по годам (все выгрузки) + причины 2010–2018 */
+function renderNpDeaths(np) {
+  const by = (DATA.deaths.by_np_year) || {};
+  const years = Object.keys(by).filter((y) => by[y][np]).sort();
+  let html = "<div class='dim'>умерших по годам (все выгрузки)</div>" +
+    "<table class='fc-table'><thead><tr><th>Год</th><th class='num'>Умерших</th></tr></thead><tbody>";
+  years.forEach((y) => { html += `<tr><td>${y}</td><td class="num">${fmt(by[y][np])}</td></tr>`; });
+  html += "</tbody></table>";
+  $("#np-deaths-year").innerHTML = years.length ? html : "<div class='dim'>нет данных</div>";
+  const mkb = ((DATA.deaths || {}).by_np_mkb || {})[np];
+  const mkbY = ((DATA.deaths || {}).by_np_year_mkb || {})[np];
+  if (!mkb) { $("#np-deaths-mkb").innerHTML = "<div class='dim'>причины смерти (МКБ заполнен 2010–2018): нет данных</div>"; return; }
+  const YEARS = ["2010", "2011", "2012", "2013", "2014", "2015", "2016", "2017", "2018"];
+  const tot = Object.values(mkb).reduce((a, b) => a + b, 0);
+  let h = `<div class='dim'>причины смерти по годам, 2010–2018 (всего n=${tot})</div>` +
+    "<table class='fc-table'><thead><tr><th>Причина</th>" +
+    YEARS.map((y) => `<th class="num">${y.slice(2)}</th>`).join("") +
+    `<th class="num">Σ</th><th class="num">%</th></tr></thead><tbody>`;
+  Object.entries(mkb).sort((a, b) => b[1] - a[1]).forEach(([g, n]) => {
+    const cells = YEARS.map((y) => {
+      const v = (mkbY[y] || {})[g] || 0;
+      return `<td class="num">${v || ""}</td>`;
+    }).join("");
+    h += `<tr><td>${g}</td>${cells}<td class="num"><b>${n}</b></td><td class="num">${(n / tot * 100).toFixed(1)}</td></tr>`;
+  });
+  // итоговая строка — всего умерших с заполненным МКБ по годам
+  const yearTot = YEARS.map((y) => Object.values(mkbY[y] || {}).reduce((a, b) => a + b, 0));
+  h += `<tr><td><b>Всего</b></td>${yearTot.map((v) => `<td class="num"><b>${v}</b></td>`).join("")}<td class="num"><b>${tot}</b></td><td class="num">100</td></tr>`;
+  $("#np-deaths-mkb").innerHTML = h + "</tbody></table>";
 }
 
 /* ---------- вкладка «Сравнение» ---------- */
@@ -287,7 +330,11 @@ const MAP_INDICATORS = [
   { id: "share65",   name: "Доля 65+, %",                    seq: true,  norm: false },
   { id: "migsaldo",  name: "Сальдо миграции за интервал",    seq: false, norm: true },
   { id: "deathrate", name: "Смертность в год, средн. 2023+", seq: true,  norm: true },
+  { id: "mkbshare",  name: "Доля причины смерти, 2010–2018", seq: true,  norm: false, mkb: true },
 ];
+
+/* выбранная ноозологическая группа для индикатора mkbshare */
+let MAP_MKB = "Сердечно-сосудистые";
 
 /* интервал миграции, заканчивающийся на выбранном срезе
    (показывает движение, приведшее к этому срезу); для первого среза — первый интервал */
@@ -342,6 +389,13 @@ function mapValue(np, ind, slice, norm) {
       if (!years) return null;
       const per = n / years;
       return norm ? (pop > 0 ? (per / pop) * 1000 : null) : per;
+    }
+    case "mkbshare": {
+      const grp = MAP_MKB;
+      const d = ((DATA.deaths || {}).by_np_mkb || {})[np];
+      if (!d) return null;
+      const tot = Object.values(d).reduce((a, b) => a + b, 0);
+      return tot > 0 ? (d[grp] || 0) / tot * 100 : null;
     }
   }
   return null;
@@ -410,6 +464,7 @@ function renderMapLegend(ind, norm, vals, migKey) {
   const arr = vals.filter((x) => x !== null).sort((a, b) => a - b);
   let title = ind.name + (norm ? " (на 1000 жит.)" : "");
   if (ind.id === "migsaldo" && migKey) title += " · интервал " + migKey.replace("→", " → ");
+  if (ind.id === "mkbshare") title = `Доля «${MAP_MKB}» среди причин смерти, % · 2010–2018`;
   if (!arr.length) { lg.innerHTML = `<div class="title">${title}</div><div class="dim">нет данных</div>`; return; }
   let bar, ticks;
   if (ind.seq) {
@@ -441,6 +496,17 @@ function tileTooltip(np, slice, ind) {
       `${d > 0 ? "+" : ""}${fmt(d)} чел.</b>${per1000(pop > 0 ? (d / pop) * 1000 : null)}</span>`);
   }
   if (pop > 0) rows.push(`<span class="dim">доля 65+: ${(share65(np, slice) / pop * 100).toFixed(1)}%</span>`);
+  // ноозологическая структура смертности НП (2010–2018)
+  const mkb = ((DATA.deaths || {}).by_np_mkb || {})[np];
+  if (mkb) {
+    const tot = Object.values(mkb).reduce((a, b) => a + b, 0);
+    const top = Object.entries(mkb).sort((a, b) => b[1] - a[1]).slice(0, 4);
+    rows.push(`<span>причины смерти 2010–2018 (n=${tot}):</span>`);
+    for (const [g, n] of top) {
+      const pct = (n / tot * 100).toFixed(0);
+      rows.push(`<span class="dim">${g}: ${n} (${pct}%)</span>`);
+    }
+  }
   // текущий индикатор с нормировкой — показываем обе цифры: абсолют и на 1000
   if (ind && (ind.id === "migsaldo" || ind.id === "deathrate")) {
     const abs = mapValue(np, ind, slice, false);
@@ -464,6 +530,9 @@ function renderTileMap() {
   const ind = MAP_INDICATORS.find((x) => x.id === $("#map-indicator").value);
   const normAvail = !!ind.norm;
   $("#map-norm-wrap").style.visibility = normAvail ? "visible" : "hidden";
+  const isMkb = !!ind.mkb;
+  $("#map-mkb-wrap").classList.toggle("hidden", !isMkb);
+  $("#map-mkb-note").classList.toggle("hidden", !isMkb);
   const norm = normAvail && $("#map-norm").checked;
 
   const nps = Object.keys(TILES);
@@ -648,15 +717,22 @@ function fcStep(pop, base, p, years) {
 function fcRun(base, p) {
   let pop = base.pop0;
   let y = fcSliceYear(DATA.registry_slices[DATA.registry_slices.length - 1]);
-  const years = [y], totals = [], share65 = [];
+  const years = [y], totals = [], share65 = [], byNp = [], ages = [], agesNp = {};
   const pushStat = () => {
     let t = 0, s65 = 0;
-    for (const pf of Object.values(pop)) {
+    const snap = {};
+    const am = new Array(FC_AGES.length).fill(0), af = new Array(FC_AGES.length).fill(0);
+    for (const [np, pf] of Object.entries(pop)) {
       t += fcTotal(pf);
+      snap[np] = fcTotal(pf);
       for (let i = 12; i < FC_AGES.length; i++) s65 += pf.m[i] + pf.f[i];
+      for (let i = 0; i < FC_AGES.length; i++) { am[i] += pf.m[i]; af[i] += pf.f[i]; }
+      (agesNp[np] = agesNp[np] || []).push({ m: [...pf.m], f: [...pf.f] });
     }
     totals.push(t);
     share65.push(t > 0 ? (s65 / t) * 100 : 0);
+    byNp.push(snap);
+    ages.push({ m: am, f: af });
   };
   pushStat();
   for (const st of FC_STEPS) {
@@ -665,9 +741,7 @@ function fcRun(base, p) {
     years.push(y);
     pushStat();
   }
-  const byNp = {};
-  for (const [np, pf] of Object.entries(pop)) byNp[np] = fcTotal(pf);
-  return { years, totals, share65, byNp };
+  return { years, totals, share65, byNp, ages, agesNp };
 }
 
 function drawForecastChart(hist, cur, band) {
@@ -729,12 +803,70 @@ function renderForecast() {
     kpi(fmt(Math.round(t2040)), "прогноз на 2040", (d > 0 ? "+" : "") + fmt(Math.round(d)) + " к 2026", d < 0 ? "снижение" : "рост", d < 0 ? "down" : "up") +
     kpi(cur.share65[last].toFixed(1) + "%", "доля 65+ в 2040", "сейчас " + cur.share65[0].toFixed(1) + "%") +
     kpi(fmt(Math.round(opt.totals[last])) + " … " + fmt(Math.round(pes.totals[last])), "вилка сценариев на 2040");
-  const items = Object.entries(cur.byNp).sort((a, b) => b[1] - a[1]);
-  drawHBars($("#fc-np"), items.map(([n, v]) => [n, Math.round(v)]), "#1e40af", 190);
+  // таблица динамики по НП: факт среза + каждый шаг + Δ
+  const yrs = cur.years.map((yy) => Math.floor(yy));
+  const first = cur.byNp[0], lastNp = cur.byNp[cur.byNp.length - 1];
+  const rows = Object.keys(first)
+    .filter((np) => cur.byNp.some((s) => s[np] > 0.5))
+    .sort((a, b) => lastNp[b] - lastNp[a]);
+  const th = ["<th>НП</th>", ...yrs.map((yy) => `<th class="num">${yy}</th>`), `<th class="num">Δ ${yrs[0]}→${yrs[yrs.length - 1]}</th>`].join("");
+  const trs = rows.map((np) => {
+    const cells = cur.byNp.map((s) => `<td class="num">${fmt(Math.round(s[np]))}</td>`).join("");
+    const d = lastNp[np] - first[np];
+    const dCls = d < -0.5 ? "neg" : d > 0.5 ? "pos" : "";
+    const dTxt = (d > 0 ? "+" : "") + fmt(Math.round(d));
+    return `<tr><td>${np}</td>${cells}<td class="num ${dCls}">${dTxt}</td></tr>`;
+  }).join("");
+  $("#fc-np").innerHTML =
+    `<table class="fc-table"><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table>`;
   $("#fc-legend").innerHTML =
     `<span style="color:#2563eb">история (реестры)</span>` +
     `<span style="color:#1e40af">прогноз (текущие параметры)</span>` +
     `<span style="color:#93c5fd">вилка: оптимистичный…пессимистичный</span>`;
+  FC_LAST = cur;
+  renderFcPyramid();
+}
+
+let FC_LAST = null;
+
+/* строки пирамиды для года y: интерполяция между шагами модели;
+   np = null — вся раскладка, иначе конкретный НП (cur.agesNp) */
+function fcPyramidRows(cur, np, y) {
+  let i = 0;
+  while (i < cur.years.length - 2 && y > cur.years[i + 1]) i++;
+  const ya = cur.years[i], yb = cur.years[i + 1];
+  const t = yb > ya ? Math.min(1, Math.max(0, (y - ya) / (yb - ya))) : 0;
+  const src = np ? cur.agesNp[np] : cur.ages;
+  const A = src[i], B = src[i + 1];
+  const rows = [];
+  FC_AGES.forEach((age, k) => {
+    rows.push({ np: "", age, sex: "f", n: Math.round(A.f[k] * (1 - t) + B.f[k] * t) });
+    rows.push({ np: "", age, sex: "m", n: Math.round(A.m[k] * (1 - t) + B.m[k] * t) });
+  });
+  return rows;
+}
+
+/* пирамида прогноза на вкладке «Прогноз»: ползунок года, вся раскладка */
+function renderFcPyramid() {
+  const cur = FC_LAST;
+  if (!cur) return;
+  const y0 = cur.years[0];
+  const y = y0 + (+$("#fc-year").value);
+  $("#fc-year-v").textContent = Math.round(y);
+  drawPyramid($("#fc-pyramid"), fcPyramidRows(cur, null, y), "женщины", "мужчины", true);
+}
+
+/* пирамида прогноза для конкретного НП (профиль НП) */
+let NP_FC_CURRENT = null;
+function renderNpFcPyramid() {
+  const cur = FC_LAST;
+  if (!cur || !NP_FC_CURRENT) return;
+  const ages = cur.agesNp[NP_FC_CURRENT];
+  if (!ages) { $("#np-fc-pyramid").textContent = "нет данных"; return; }
+  const y = cur.years[0] + (+$("#np-fc-year").value);
+  $("#np-fc-year-v").textContent = Math.round(y);
+  drawPyramid($("#np-fc-pyramid"), fcPyramidRows(cur, NP_FC_CURRENT, y),
+    "женщины", "мужчины", true);
 }
 
 function fcSetScenario(name) {
@@ -745,6 +877,101 @@ function fcSetScenario(name) {
   document.querySelectorAll(".fc-btn").forEach((b) => b.classList.remove("active"));
   $("#fc-" + name).classList.add("active");
   renderForecast();
+  if ($("#tab-prikaz").classList.contains("active")) renderFapForecast();
+}
+
+/* ---------- вкладка «Приказ»: численность по участкам + прогноз ФАП ---------- */
+let UCH = null;
+
+function pkSums(nps, slice) {
+  const t = DATA.totals[slice];
+  const by = t.by_np, ch = t.children || {};
+  const tot = nps.reduce((a, np) => a + (by[np] || 0), 0);
+  const c = nps.reduce((a, np) => a + (ch[np] || 0), 0);
+  return [tot, c, tot - c];
+}
+
+function renderPrikaz() {
+  if (!UCH || !DATA) return;
+  const slice = $("#pk-slice").value;
+  const t = DATA.totals[slice];
+  const covered = new Set(UCH.groups.flatMap((g) => g.rows.flatMap((r) => r.nps)));
+  let html = "<table class='fc-table'><thead><tr><th>ФАП/ОВП</th><th class='num'>№</th>" +
+    "<th>Населённый пункт</th><th class='num'>Всего</th><th class='num'>Дети</th><th class='num'>Взрослые</th>" +
+    "</tr></thead><tbody>";
+  const grand = [0, 0, 0];
+  for (const g of UCH.groups) {
+    const gt = [0, 0, 0];
+    for (const r of g.rows) {
+      const [tot, ch, ad] = pkSums(r.nps, slice);
+      gt[0] += tot; gt[1] += ch; gt[2] += ad;
+      html += `<tr><td>${r.fap || ""}</td><td class="num">${r.num}</td><td>${r.label}</td>` +
+        `<td class="num">${fmt(tot)}</td><td class="num">${ch || ""}</td><td class="num">${ad || ""}</td></tr>`;
+    }
+    grand[0] += gt[0]; grand[1] += gt[1]; grand[2] += gt[2];
+    html += `<tr><td colspan="3"><b>${g.label}</b></td><td class="num"><b>${fmt(gt[0])}</b></td>` +
+      `<td class="num"><b>${fmt(gt[1])}</b></td><td class="num"><b>${fmt(gt[2])}</b></td></tr>`;
+  }
+  const rest = Object.entries(t.by_np).filter(([np]) => !covered.has(np));
+  const rtot = rest.reduce((a, [, n]) => a + n, 0);
+  if (rtot) {
+    const rch = rest.reduce((a, [np]) => a + ((t.children || {})[np] || 0), 0);
+    grand[0] += rtot; grand[1] += rch; grand[2] += rtot - rch;
+    html += `<tr><td colspan="3">Прочие (вне перечня приказа)</td><td class="num">${fmt(rtot)}</td>` +
+      `<td class="num">${rch || ""}</td><td class="num">${rtot - rch}</td></tr>`;
+  }
+  html += `<tr><td colspan="3"><b>Итого:</b></td><td class="num"><b>${fmt(grand[0])}</b></td>` +
+    `<td class="num"><b>${fmt(grand[1])}</b></td><td class="num"><b>${fmt(grand[2])}</b></td></tr></tbody></table>`;
+  $("#pk-table").innerHTML = html;
+  renderFapForecast();
+}
+
+/* год пересечения порога: линейная интерполяция численности между шагами */
+function fapCrossYear(cur, perStep, th) {
+  for (let i = 0; i < perStep.length - 1; i++) {
+    const a = perStep[i], b = perStep[i + 1];
+    if (a >= th && b < th) {
+      const k = (a - th) / (a - b || 1);
+      return Math.round(cur.years[i] + k * (cur.years[i + 1] - cur.years[i]));
+    }
+  }
+  return null;
+}
+
+function renderFapForecast() {
+  if (!UCH || !DATA) return;
+  const th = UCH.fap_closure_threshold ?? 100;
+  $("#pk-threshold").textContent = th;
+  if (!FC_BASE) FC_BASE = fcBuildBase();
+  const p = { skr: +$("#fc-skr").value, opj: +$("#fc-opj").value, mig: +$("#fc-mig").value };
+  const cur = fcRun(FC_BASE, p);
+  const yrs = cur.years.map(Math.floor);
+  // агрегируем по ФАП (один ФАП может обслуживать несколько пунктов)
+  const byFap = new Map();
+  for (const g of UCH.groups) {
+    for (const r of g.rows) {
+      if (!r.fap) continue;
+      if (!byFap.has(r.fap)) byFap.set(r.fap, { label: [], perStep: cur.byNp.map(() => 0) });
+      const e = byFap.get(r.fap);
+      e.label.push(r.label);
+      cur.byNp.forEach((s, i) => { e.perStep[i] += r.nps.reduce((a, np) => a + (s[np] || 0), 0); });
+    }
+  }
+  const rows = [...byFap.entries()].map(([fap, e]) => [fap, e.label.join(", "), e.perStep]);
+  rows.sort((a, b) => a[2][a[2].length - 1] - b[2][b[2].length - 1]);
+  let html = "<table class='fc-table'><thead><tr><th>ФАП</th><th>Пункт(ы)</th>" +
+    yrs.map((y) => `<th class="num">${y}</th>`).join("") +
+    "<th class='num'>Год ниже порога</th></tr></thead><tbody>";
+  for (const [fap, label, perStep] of rows) {
+    const below = perStep[0] < th;
+    const cross = below ? null : fapCrossYear(cur, perStep, th);
+    const txt = below ? "уже ниже" : cross ? String(cross) : "—";
+    const cls = below || cross ? "neg" : "";
+    html += `<tr><td>${fap}</td><td>${label}</td>` +
+      perStep.map((v) => `<td class="num">${fmt(Math.round(v))}</td>`).join("") +
+      `<td class="num ${cls}"><b>${txt}</b></td></tr>`;
+  }
+  $("#pk-fap").innerHTML = html + "</tbody></table>";
 }
 
 /* ---------- загрузка ---------- */
@@ -754,10 +981,15 @@ Promise.all([
     if (!r.ok) throw new Error("np_tiles.json " + r.status);
     return r.json();
   }),
+  fetch("data/uchastki.json").then((r) => {
+    if (!r.ok) throw new Error("uchastki.json " + r.status);
+    return r.json();
+  }),
 ])
-  .then(([d, tiles]) => {
+  .then(([d, tiles, uch]) => {
     DATA = d;
     TILES = tiles;
+    UCH = uch;
     const slices = d.registry_slices;
     $("#slices-label").textContent = "срезы: " + slices.join(", ");
 
@@ -773,6 +1005,17 @@ Promise.all([
     mapSlice.value = slices[slices.length - 1];
     const mapInd = $("#map-indicator");
     MAP_INDICATORS.forEach((i) => mapInd.add(new Option(i.name, i.id)));
+    // ноозологические группы для индикатора mkbshare: суммарно по годам с заполненным МКБ (2010–2018)
+    const mkbGrp = {};
+    for (const r of d.deaths.by_year_mkb) {
+      if (r.mkb_group !== "не указана" && "2010" <= r.year && r.year <= "2018")
+        mkbGrp[r.mkb_group] = (mkbGrp[r.mkb_group] || 0) + r.n;
+    }
+    const mkbSel = $("#map-mkb");
+    Object.entries(mkbGrp).sort((a, b) => b[1] - a[1])
+      .forEach(([g]) => mkbSel.add(new Option(g, g)));
+    mkbSel.value = MAP_MKB;
+    mkbSel.addEventListener("change", () => { MAP_MKB = mkbSel.value; renderTileMap(); });
     mapSlice.addEventListener("change", renderTileMap);
     mapInd.addEventListener("change", renderTileMap);
     $("#map-norm").addEventListener("change", renderTileMap);
@@ -782,7 +1025,19 @@ Promise.all([
       $("#" + id).addEventListener("input", () => {
         document.querySelectorAll(".fc-btn").forEach((b) => b.classList.remove("active"));
         renderForecast();
+        if ($("#tab-prikaz").classList.contains("active")) renderFapForecast();
       }));
+    $("#fc-year").addEventListener("input", renderFcPyramid);
+    $("#np-fc-year").addEventListener("input", renderNpFcPyramid);
+
+    // вкладка «Приказ»
+    const pkSlice = $("#pk-slice");
+    slices.forEach((s) => pkSlice.add(new Option(s, s)));
+    pkSlice.value = slices.includes("2026-01") ? "2026-01" : slices[slices.length - 1];
+    pkSlice.addEventListener("change", renderPrikaz);
+    $("#pk-docx").addEventListener("click", () => {
+      window.location = "/api/prikaz-doc?slice=" + pkSlice.value;
+    });
     ["fc-base", "fc-opt", "fc-pes"].forEach((id) =>
       $("#" + id).addEventListener("click", () => fcSetScenario(id.slice(3))));
     renderForecast();

@@ -18,6 +18,7 @@
   <button data-tab="np">Населённые пункты</button>
   <button data-tab="compare">Сравнение лет</button>
   <button data-tab="fc">Прогноз</button>
+  <button data-tab="prikaz">Приказ</button>
   <button data-tab="deaths">Смертность</button>
   <button data-tab="migration">Миграция и рождаемость</button>
 </nav>
@@ -56,10 +57,14 @@
       <label>Индикатор:
         <select id="map-indicator"></select>
       </label>
+      <label id="map-mkb-wrap" class="hidden">Ноозология:
+        <select id="map-mkb"></select>
+      </label>
       <label class="check" id="map-norm-wrap" title="Для показателей, где есть смысл нормировать на численность">
         <input type="checkbox" id="map-norm"> на 1000 жителей
       </label>
     </div>
+    <div class="note hidden" id="map-mkb-note">Структура причин смерти — по данным 2010–2018 гг. (в выгрузке ТФОМС МКБ после 2018 не заполнен).</div>
     <div class="note">Каждая плитка — один населённый пункт (гекс-сетка, расположение приблизительно географическое, север вверху). Цвет — выбранный индикатор на выбранном срезе. Клик по плитке — профиль пункта. Пункты без зарегистрированных жителей во всех срезах (Кудиновка, Могильники, Начало, Поперечное) не показаны.</div>
     <div class="card">
       <div id="map-legend" class="map-legend"></div>
@@ -79,6 +84,23 @@
     <div class="grid-2">
       <div class="card"><h2>Численность по срезам</h2><div id="np-trend"></div></div>
       <div class="card"><h2>Пирамида (последний срез)</h2><div id="np-pyramid"></div></div>
+    </div>
+    <div class="card">
+      <h2>Смертность по пункту</h2>
+      <div class="grid-2">
+        <div id="np-deaths-year"></div>
+        <div id="np-deaths-mkb"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Пирамида: прогноз (ползунок года)</h2>
+      <div class="controls">
+        <label class="fc-slider">Год прогноза:
+          <input type="range" id="np-fc-year" min="0" max="14" step="0.05" value="0">
+          <span id="np-fc-year-v">2027</span>
+        </label>
+      </div>
+      <div id="np-fc-pyramid"></div>
     </div>
   </section>
 
@@ -121,9 +143,45 @@
         <div id="fc-legend" class="legend"></div>
       </div>
       <div class="card">
-        <h2>Населённые пункты на 2040 (прогноз)</h2>
+        <h2>Населённые пункты: прогноз по шагам</h2>
         <div id="fc-np"></div>
       </div>
+    </div>
+    <div class="card">
+      <h2>Пирамида возрастов: прогноз</h2>
+      <div class="controls">
+        <label class="fc-slider">Год прогноза:
+          <input type="range" id="fc-year" min="0" max="14" step="0.05" value="0">
+          <span id="fc-year-v">2027</span>
+        </label>
+        <span class="dim">ползунок интерполирует между шагами модели (5 лет)</span>
+      </div>
+      <div id="fc-pyramid"></div>
+    </div>
+  </section>
+
+  <!-- ПРИКАЗ: ЧИСЛЕННОСТЬ ПРИКРЕПЛЁННОГО НАСЕЛЕНИЯ -->
+  <section id="tab-prikaz" class="tab">
+    <div class="controls">
+      <label>Дата среза:
+        <select id="pk-slice"></select>
+      </label>
+      <button id="pk-docx" class="fc-btn">Выгрузить приложение (.docx)</button>
+    </div>
+    <div class="note">Таблица строится по справочнику участков <code>ref/uchastki.json</code> (черновик из приказа
+      02/1-ОД от 12.01.2026 — проверить и довести вручную). Дети — 0–17 лет. НП реестра вне перечня приказа
+      показаны строкой «Прочие». Выгрузка .docx генерирует только приложение-таблицу — для вставки в ваш шаблон
+      приказа.</div>
+    <div class="card">
+      <h2>Численность прикреплённого населения</h2>
+      <div id="pk-table"></div>
+    </div>
+    <div class="card">
+      <h2>Прогноз закрытия ФАП</h2>
+      <div class="note">По когортной модели вкладки «Прогноз» (текущие параметры ползунков/сценария):
+        год, когда население обслуживаемого пункта (суммы пунктов строки) опустится ниже порога
+        из справочника (<span id="pk-threshold"></span> чел.). Это ориентир для планирования, не решение.</div>
+      <div id="pk-fap"></div>
     </div>
   </section>
 

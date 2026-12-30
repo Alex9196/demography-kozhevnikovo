@@ -31,17 +31,10 @@ DATA_DIR = BASE / "data"
 IN_DIR = Path(r"D:\II\Население\насел")
 DB_PATH = DATA_DIR / "demography.db"
 
-FILE_SLICE = {
-    "reply_534.xls": "2023-01",
-    "reply_806.xls": "2024-01",
-    "reply_62.xls": "2025-01",
-    "reply_850.xls": "2026-01",
-    "reply_275 (1).xls": "2026-12",
-    "reply_618 (1).xls": "deaths",
-    "reply_253.xls": "deaths",
-    "reply_542.xls": "treatments",   # иной формат (пролеченные), не парсится
-    "reply_552 (1).xls": "hospital", # иной формат (пролеченные), не парсится
-}
+# маппинг файлов -> срезы: редактируется вручную или через tools/add_slice.py
+import json as _json
+_SLICES_JSON = BASE / "ref" / "slices.json"
+FILE_SLICE = _json.loads(_SLICES_JSON.read_text(encoding="utf-8"))["files"]
 
 STREET_RE = re.compile(
     r"\s(?:ул|пер|тер|наб|тр|б-р|мкр|кв-л|пл|линия)\."   # аббревиатуры с точкой

@@ -1,0 +1,14 @@
+{
+  "comment": "Маппинг файлов ТФОМС (папка D:/II/Население/насел) -> id среза. id вида ГГГГ-ММ = реестр на дату; 'deaths' = выгрузка умерших; treatments/hospital = иной формат, не парсятся. Добавление: python tools/add_slice.py <файл> <id среза> --run",
+  "files": {
+    "reply_534.xls": "2023-01",
+    "reply_806.xls": "2024-01",
+    "reply_62.xls": "2025-01",
+    "reply_850.xls": "2026-01",
+    "reply_275 (1).xls": "2026-12",
+    "reply_618 (1).xls": "deaths",
+    "reply_253.xls": "deaths",
+    "reply_542.xls": "treatments",
+    "reply_552 (1).xls": "hospital"
+  }
+}

@@ -103,3 +103,11 @@ svg text { font-family: inherit; }
 .legend { display: flex; gap: 16px; color: var(--muted); font-size: 12px; margin-top: 8px; flex-wrap: wrap; }
 .legend span::before { content: "■ "; }
 footer { padding: 12px 24px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); }
+
+/* таблица динамики прогноза по НП */
+.fc-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.fc-table th, .fc-table td { padding: 4px 8px; border-bottom: 1px solid #e2e8f0; }
+.fc-table th { text-align: left; color: #64748b; font-weight: 600; }
+.fc-table th.num, .fc-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.fc-table td.pos { color: #16a34a; }
+.fc-table td.neg { color: #dc2626; }

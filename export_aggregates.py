@@ -63,15 +63,19 @@ def main() -> None:
     conn = sqlite3.connect(DB_PATH)
     try:
         c = conn.cursor()
+        # срезы реестров из БД (порядок = хронологический: ISO-формат)
+        REGISTRY_SLICES = [r[0] for r in c.execute(
+            "SELECT slice_id FROM slices WHERE kind='registry' ORDER BY slice_id")]
 
         # --- 1. пирамиды и численность по срезам × НП × пол × возрастная группа
         pyramids: dict = {}
         totals: dict = {}
         for sl in REGISTRY_SLICES:
-            on = SLICE_DATE[sl]
+            on = (int(sl[:4]), int(sl[5:7]), 1)
             agg: dict = defaultdict(int)
             tot = 0
             np_tot: dict = defaultdict(int)
+            np_child: dict = defaultdict(int)  # дети 0–17 (для приказа)
             for dr, sex, np_ in c.execute(
                     "SELECT dr, sex, np FROM persons WHERE slice_id=?", (sl,)):
                 a = age_at(dr, on)
@@ -82,13 +86,16 @@ def main() -> None:
                 agg[(np_, g, m_f)] += 1
                 tot += 1
                 np_tot[np_] += 1
+                if a <= 17:
+                    np_child[np_] += 1
             pyramids[sl] = [
                 {"np": np_, "age": g, "sex": m_f, "n": n}
                 for (np_, g, m_f), n in sorted(agg.items())
             ]
             totals[sl] = {"total": tot,
                           "by_np": dict(sorted(np_tot.items(),
-                                               key=lambda x: -x[1]))}
+                                               key=lambda x: -x[1])),
+                          "children": dict(sorted(np_child.items()))}
 
         # --- 2. смертность: классы МКБ по годам смерти × возраст
         deaths_mkb: dict = defaultdict(int)
@@ -96,6 +103,8 @@ def main() -> None:
         deaths_place: dict = defaultdict(int)
         deaths_np: dict = defaultdict(int)
         deaths_np_year: dict = defaultdict(lambda: defaultdict(int))
+        deaths_np_mkb: dict = defaultdict(lambda: defaultdict(int))
+        deaths_np_year_mkb: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
         n_death_rows = 0
         for dd, dr, mkb, place, np_ in c.execute(
                 """SELECT death_date, dr, death_mkb_class, death_place, np
@@ -111,6 +120,10 @@ def main() -> None:
             n_death_rows += 1
             deaths_np[np_] += 1
             deaths_np_year[year][np_] += 1
+            # ноозологическая структура по НП только по годам с заполненным МКБ
+            if grp != "не указана" and "2010" <= year <= "2018":
+                deaths_np_mkb[np_][grp] += 1
+                deaths_np_year_mkb[np_][year][grp] += 1
             ph = (place or "").strip()
             deaths_place[ph] += 1
             mdr = re.match(r"(\d{2})\.(\d{2})\.(\d{4})", dr or "")
@@ -187,6 +200,11 @@ def main() -> None:
                                      key=lambda x: -x[1])),
                 "by_np_year": {y: dict(sorted(d.items(), key=lambda x: -x[1]))
                                for y, d in sorted(deaths_np_year.items())},
+                "by_np_mkb": {np_: dict(sorted(d.items(), key=lambda x: -x[1]))
+                              for np_, d in sorted(deaths_np_mkb.items())},
+                "by_np_mkb_years": "2010–2018",
+                "by_np_year_mkb": {np_: {y: dict(d) for y, d in sorted(yd.items())}
+                                   for np_, yd in sorted(deaths_np_year_mkb.items())},
             },
             "migration": migration,
             "migration_by_np": migration_by_np,
