@@ -14,6 +14,7 @@
 
 <nav id="tabs">
   <button data-tab="overview" class="active">Обзор</button>
+  <button data-tab="map">Карта НП</button>
   <button data-tab="np">Населённые пункты</button>
   <button data-tab="compare">Сравнение лет</button>
   <button data-tab="deaths">Смертность</button>
@@ -43,6 +44,27 @@
         <div id="ov-topnp"></div>
       </div>
     </div>
+  </section>
+
+  <!-- КАРТА НП -->
+  <section id="tab-map" class="tab">
+    <div class="controls">
+      <label>Дата среза:
+        <select id="map-slice"></select>
+      </label>
+      <label>Индикатор:
+        <select id="map-indicator"></select>
+      </label>
+      <label class="check" id="map-norm-wrap" title="Для показателей, где есть смысл нормировать на численность">
+        <input type="checkbox" id="map-norm"> на 1000 жителей
+      </label>
+    </div>
+    <div class="note">Каждая плитка — один населённый пункт (гекс-сетка, расположение приблизительно географическое, север вверху). Цвет — выбранный индикатор на выбранном срезе. Клик по плитке — профиль пункта. Пункты без зарегистрированных жителей во всех срезах (Кудиновка, Могильники, Начало, Поперечное) не показаны.</div>
+    <div class="card">
+      <div id="map-legend" class="map-legend"></div>
+      <div id="tile-map"></div>
+    </div>
+    <div id="map-tip" class="map-tip hidden"></div>
   </section>
 
   <!-- НАСЕЛЁННЫЕ ПУНКТЫ -->

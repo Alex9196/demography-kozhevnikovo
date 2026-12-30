@@ -62,6 +62,33 @@ table.data th:first-child, table.data td:first-child { text-align: left; }
 table.data th { color: var(--muted); font-weight: 600; font-size: 12px; }
 
 svg text { font-family: inherit; }
+
+/* ---------- плиточная карта НП ---------- */
+#tile-map { position: relative; }
+#tile-map svg { display: block; max-width: 900px; height: auto; }
+.tile {
+  stroke: #ffffff; stroke-width: 1.5; cursor: pointer;
+  transition: fill .15s ease, opacity .15s ease;
+}
+.tile:hover { stroke: var(--ink); stroke-width: 2; }
+.tile.small-np { opacity: .62; }
+.tile-label { pointer-events: none; font-weight: 600; }
+.map-legend { margin-bottom: 10px; max-width: 640px; }
+.map-legend .bar {
+  height: 12px; border-radius: 6px; border: 1px solid var(--border);
+}
+.map-legend .ticks { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 3px; }
+.map-legend .ticks.center { justify-content: center; gap: 24px; }
+.map-legend .title { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.map-tip {
+  position: fixed; z-index: 50; pointer-events: none;
+  background: rgba(28, 39, 51, .94); color: #fff; border-radius: 8px;
+  padding: 8px 12px; font-size: 12px; line-height: 1.5; max-width: 300px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .25);
+}
+.map-tip b { font-size: 13px; }
+.map-tip .dim { color: #cbd5e1; }
+
 .legend { display: flex; gap: 16px; color: var(--muted); font-size: 12px; margin-top: 8px; flex-wrap: wrap; }
 .legend span::before { content: "■ "; }
 footer { padding: 12px 24px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); }

@@ -95,6 +95,7 @@ def main() -> None:
         deaths_age: dict = defaultdict(int)
         deaths_place: dict = defaultdict(int)
         deaths_np: dict = defaultdict(int)
+        deaths_np_year: dict = defaultdict(lambda: defaultdict(int))
         n_death_rows = 0
         for dd, dr, mkb, place, np_ in c.execute(
                 """SELECT death_date, dr, death_mkb_class, death_place, np
@@ -109,6 +110,7 @@ def main() -> None:
             deaths_mkb[(year, grp)] += 1
             n_death_rows += 1
             deaths_np[np_] += 1
+            deaths_np_year[year][np_] += 1
             ph = (place or "").strip()
             deaths_place[ph] += 1
             mdr = re.match(r"(\d{2})\.(\d{2})\.(\d{4})", dr or "")
@@ -130,6 +132,27 @@ def main() -> None:
                 "stayed": len(sa & sb),
                 "arrived": len(sb - sa),
                 "left": len(sa - sb),
+            }
+
+        # миграция по НП: прибывшие прикреплены к НП нового среза,
+        # выбывшие — к НП старого (среза, в котором они ещё числились)
+        def enp_np(sl):
+            return {e: np_ for e, np_ in c.execute(
+                "SELECT DISTINCT enp, np FROM persons WHERE slice_id=? AND enp!=''",
+                (sl,)) if e}
+
+        migration_by_np = {}
+        for a, b in zip(REGISTRY_SLICES, REGISTRY_SLICES[1:]):
+            ma, mb = enp_np(a), enp_np(b)
+            arr: dict = defaultdict(int)
+            left_np: dict = defaultdict(int)
+            for e in mb.keys() - ma.keys():
+                arr[mb[e]] += 1
+            for e in ma.keys() - mb.keys():
+                left_np[ma[e]] += 1
+            migration_by_np[f"{a}→{b}"] = {
+                "arrived": dict(sorted(arr.items(), key=lambda x: -x[1])),
+                "left": dict(sorted(left_np.items(), key=lambda x: -x[1])),
             }
         # рождаемость: новые ЕНП с датой рождения внутри интервала между срезами
         births = {}
@@ -162,8 +185,11 @@ def main() -> None:
                                       key=lambda x: -x[1])),
                 "by_np": dict(sorted(deaths_np.items(),
                                      key=lambda x: -x[1])),
+                "by_np_year": {y: dict(sorted(d.items(), key=lambda x: -x[1]))
+                               for y, d in sorted(deaths_np_year.items())},
             },
             "migration": migration,
+            "migration_by_np": migration_by_np,
             "births_new_enp": births,
         }
         OUT_PATH.parent.mkdir(exist_ok=True)

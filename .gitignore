@@ -8,3 +8,8 @@ data/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# раскладка плиточной карты — конфиг, не данные (aggregates.json остаётся локальным)
+!dashboard/data/
+dashboard/data/*
+!dashboard/data/np_tiles.json

@@ -34,6 +34,7 @@ function text(s, x, y, str, anchor = "middle", size = 11, fill = "#64748b") {
   const t = svgEl("text", { x, y, "text-anchor": anchor, "font-size": size, fill });
   t.textContent = str;
   s.appendChild(t);
+  return t;
 }
 
 /* ---------- пирамида возрастов ---------- */
@@ -271,11 +272,274 @@ function renderMigration() {
   cont.appendChild(lg);
 }
 
+/* ---------- плиточная карта НП (гекс-сетка) ---------- */
+let TILES = null; // { "<НП>": {q, r} } — dashboard/data/np_tiles.json
+
+const SEQ_COLORS = ["#dbeafe", "#bfdbfe", "#93c5fd", "#60a5fa", "#2563eb", "#1e40af"];
+const DIV_COLORS = ["#b2182b", "#ef8a62", "#f7f7f7", "#67a9cf", "#2166ac"];
+const NA_COLOR = "#cbd5e1";
+const MAP_SMALL_NP = 30;         // малые НП: полупрозрачность + пометка в тултипе
+
+const MAP_INDICATORS = [
+  { id: "pop",       name: "Численность",                    seq: true,  norm: false },
+  { id: "delta1y",   name: "Изменение за год",               seq: false, norm: true },
+  { id: "delta1yp",  name: "Изменение за год, %",            seq: false, norm: false },
+  { id: "share65",   name: "Доля 65+, %",                    seq: true,  norm: false },
+  { id: "migsaldo",  name: "Сальдо миграции за интервал",    seq: false, norm: true },
+  { id: "deathrate", name: "Смертность в год, средн. 2023+", seq: true,  norm: true },
+];
+
+/* интервал миграции, заканчивающийся на выбранном срезе
+   (показывает движение, приведшее к этому срезу); для первого среза — первый интервал */
+function migrationIntervalFor(sliceIdx) {
+  const keys = Object.keys(DATA.migration_by_np || {});
+  if (!keys.length) return null;
+  if (sliceIdx > 0) {
+    const k = DATA.registry_slices[sliceIdx - 1] + "→" + DATA.registry_slices[sliceIdx];
+    if (keys.includes(k)) return k;
+  }
+  return keys[0];
+}
+
+function share65(np, slice) {
+  let n65 = 0;
+  for (const r of DATA.pyramids[slice]) {
+    if (r.np === np && (r.age === "65–69" || r.age === "70–74" || r.age === "75+")) n65 += r.n;
+  }
+  return n65;
+}
+
+/* значение индикатора для НП; null — нет данных */
+function mapValue(np, ind, slice, norm) {
+  const slices = DATA.registry_slices;
+  const i = slices.indexOf(slice);
+  const pop = DATA.totals[slice].by_np[np] || 0;
+  const prevPop = i > 0 ? (DATA.totals[slices[i - 1]].by_np[np] || 0) : null;
+  switch (ind.id) {
+    case "pop":
+      return pop;
+    case "delta1y":
+      if (prevPop === null) return null;
+      const d = pop - prevPop;
+      return norm ? (pop > 0 ? (d / pop) * 1000 : null) : d;
+    case "delta1yp":
+      return prevPop ? ((pop - prevPop) / prevPop) * 100 : null;
+    case "share65":
+      return pop ? (share65(np, slice) / pop) * 100 : null;
+    case "migsaldo": {
+      const k = migrationIntervalFor(i);
+      if (!k) return null;
+      const m = DATA.migration_by_np[k];
+      const d = ((m.arrived || {})[np] || 0) - ((m.left || {})[np] || 0);
+      return norm ? (pop > 0 ? (d / pop) * 1000 : null) : d;
+    }
+    case "deathrate": {
+      const by = (DATA.deaths && DATA.deaths.by_np_year) || {};
+      let n = 0, years = 0;
+      for (const y of Object.keys(by)) {
+        if (+y >= 2023 && by[y][np]) { n += by[y][np]; years++; }
+      }
+      if (!years) return null;
+      const per = n / years;
+      return norm ? (pop > 0 ? (per / pop) * 1000 : null) : per;
+    }
+  }
+  return null;
+}
+
+/* класс цвета (0..n-1) по набору значений */
+function colorClass(v, ind, vals) {
+  const arr = vals.filter((x) => x !== null).sort((a, b) => a - b);
+  if (!arr.length || v === null) return -1;
+  if (ind.seq) {
+    const n = SEQ_COLORS.length;
+    for (let k = 1; k < n; k++) {
+      const t = arr[Math.min(arr.length - 1, Math.floor((arr.length * k) / n))];
+      if (v <= t) return k - 1;
+    }
+    return n - 1;
+  }
+  const m = Math.max(...arr.map(Math.abs), 1e-9);
+  const t = v / m;
+  if (t <= -0.5) return 0;
+  if (t <= -0.15) return 1;
+  if (t < 0.15) return 2;
+  if (t < 0.5) return 3;
+  return 4;
+}
+
+const mapColor = (cls, ind) =>
+  cls < 0 ? NA_COLOR : (ind.seq ? SEQ_COLORS : DIV_COLORS)[cls];
+
+function fmtMap(v, ind) {
+  if (v === null || v === undefined) return "нет данных";
+  const f = Math.abs(v) >= 100 ? fmt(Math.round(v)) : (+v.toFixed(1)).toLocaleString("ru-RU");
+  return (v > 0 && (ind.id === "delta1y" || ind.id === "migsaldo") ? "+" : "") + f;
+}
+
+/* pointy-top гекс: вершины многоугольника */
+function hexPoints(cx, cy, R) {
+  const pts = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 180) * (60 * i - 30);
+    pts.push((cx + R * Math.cos(a)).toFixed(1) + "," + (cy + R * Math.sin(a)).toFixed(1));
+  }
+  return pts.join(" ");
+}
+
+/* яркость заливки — для выбора цвета подписи (тёмный фон -> белый текст) */
+function fillLuminance(hex) {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+/* подпись НП в 1–2 строки по словам, с усечением длинных строк */
+function tileLabelLines(np, maxLen) {
+  const words = np.split(" ");
+  let lines;
+  if (words.length === 1) lines = [np];
+  else if (words.length === 2) lines = words;
+  else lines = [words[0], words.slice(1).join(" ")];
+  return lines.map((ln) => (ln.length > maxLen ? ln.slice(0, maxLen - 1) + "…" : ln));
+}
+
+function renderMapLegend(ind, norm, vals, migKey) {
+  const lg = $("#map-legend");
+  const arr = vals.filter((x) => x !== null).sort((a, b) => a - b);
+  let title = ind.name + (norm ? " (на 1000 жит.)" : "");
+  if (ind.id === "migsaldo" && migKey) title += " · интервал " + migKey.replace("→", " → ");
+  if (!arr.length) { lg.innerHTML = `<div class="title">${title}</div><div class="dim">нет данных</div>`; return; }
+  let bar, ticks;
+  if (ind.seq) {
+    bar = `linear-gradient(90deg, ${SEQ_COLORS.join(",")})`;
+    ticks = [arr[0], arr[Math.floor(arr.length / 2)], arr[arr.length - 1]];
+  } else {
+    bar = `linear-gradient(90deg, ${DIV_COLORS.join(",")})`;
+    const m = Math.max(...arr.map(Math.abs));
+    ticks = [-m, 0, m];
+  }
+  lg.innerHTML =
+    `<div class="title">${title}</div>` +
+    `<div class="bar" style="background:${bar}"></div>` +
+    `<div class="ticks ${ind.seq ? "" : "center"}">` +
+    ticks.map((t) => `<span>${fmtMap(t, ind)}</span>`).join("") + `</div>`;
+}
+
+function tileTooltip(np, slice, ind) {
+  const slices = DATA.registry_slices;
+  const i = slices.indexOf(slice);
+  const pop = DATA.totals[slice].by_np[np] || 0;
+  const prevPop = i > 0 ? (DATA.totals[slices[i - 1]].by_np[np] || 0) : null;
+  const per1000 = (v) => v === null ? "" :
+    ` <span class="dim">(${(+v.toFixed(1)).toLocaleString("ru-RU")} на 1000)</span>`;
+  const rows = [`<b>${np}</b>`, `<span class="dim">${slice}: ${fmt(pop)} чел.</span>`];
+  if (prevPop !== null) {
+    const d = pop - prevPop;
+    rows.push(`<span>изменение за год: <b style="color:${d < 0 ? "#fca5a5" : "#86efac"}">` +
+      `${d > 0 ? "+" : ""}${fmt(d)} чел.</b>${per1000(pop > 0 ? (d / pop) * 1000 : null)}</span>`);
+  }
+  if (pop > 0) rows.push(`<span class="dim">доля 65+: ${(share65(np, slice) / pop * 100).toFixed(1)}%</span>`);
+  // текущий индикатор с нормировкой — показываем обе цифры: абсолют и на 1000
+  if (ind && (ind.id === "migsaldo" || ind.id === "deathrate")) {
+    const abs = mapValue(np, ind, slice, false);
+    const per = mapValue(np, ind, slice, true);
+    if (abs !== null) {
+      const label = ind.id === "deathrate"
+        ? "смертность (средн. в год, 2023+)"
+        : "сальдо миграции · " + migrationIntervalFor(i).replace("→", " → ");
+      rows.push(`<span>${label}: <b>${fmtMap(abs, ind)}</b>${per1000(per)}</span>`);
+    }
+  }
+  if (pop > 0 && pop < MAP_SMALL_NP) rows.push(`<span class="dim">малый НП (n&lt;${MAP_SMALL_NP}) — коэффициенты нестабильны</span>`);
+  return rows.join("<br>");
+}
+
+function renderTileMap() {
+  if (!TILES || !DATA) return;
+  const cont = $("#tile-map");
+  cont.innerHTML = "";
+  const slice = $("#map-slice").value;
+  const ind = MAP_INDICATORS.find((x) => x.id === $("#map-indicator").value);
+  const normAvail = !!ind.norm;
+  $("#map-norm-wrap").style.visibility = normAvail ? "visible" : "hidden";
+  const norm = normAvail && $("#map-norm").checked;
+
+  const nps = Object.keys(TILES);
+  const values = {};
+  nps.forEach((np) => { values[np] = mapValue(np, ind, slice, norm); });
+  renderMapLegend(ind, norm, Object.values(values), migrationIntervalFor(DATA.registry_slices.indexOf(slice)));
+
+  const R = 54;
+  const pos = {};
+  let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+  for (const [np, t] of Object.entries(TILES)) {
+    const x = R * Math.sqrt(3) * (t.q + t.r / 2);
+    const y = -R * 1.5 * t.r; // минус: север (больше широта) — вверх экрана
+    pos[np] = { x, y };
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+  }
+  const pad = R + 8;
+  const s = svgRoot(Math.round(maxX - minX + 2 * pad), Math.round(maxY - minY + 2 * pad));
+  s.setAttribute("viewBox", `${minX - pad} ${minY - pad} ${maxX - minX + 2 * pad} ${maxY - minY + 2 * pad}`);
+
+  const tip = $("#map-tip");
+  const labelSize = Math.round(R * 0.2);
+  const labelMaxLen = 11;
+  const lineH = R * 0.32;
+  for (const np of nps) {
+    const { x, y } = pos[np];
+    const pop = DATA.totals[slice].by_np[np] || 0;
+    const fill = mapColor(colorClass(values[np], ind, Object.values(values)), ind);
+    const hex = svgEl("polygon", {
+      points: hexPoints(x, y, R - 2),
+      fill,
+      "class": "tile" + (pop > 0 && pop < MAP_SMALL_NP ? " small-np" : ""),
+    });
+    hex.addEventListener("mousemove", (e) => {
+      tip.innerHTML = tileTooltip(np, slice, ind);
+      tip.classList.remove("hidden");
+      const w = tip.offsetWidth, h = tip.offsetHeight;
+      tip.style.left = Math.min(e.clientX + 14, window.innerWidth - w - 8) + "px";
+      tip.style.top = Math.min(e.clientY + 14, window.innerHeight - h - 8) + "px";
+    });
+    hex.addEventListener("mouseleave", () => tip.classList.add("hidden"));
+    hex.addEventListener("click", () => openNpProfile(np));
+    s.appendChild(hex);
+
+    const labelFill = fillLuminance(fill) < 0.6 ? "#ffffff" : "#1c2733";
+    const lines = tileLabelLines(np, labelMaxLen);
+    lines.forEach((ln, li) => {
+      const t = text(s, x, y + (li - (lines.length - 1) / 2) * lineH + R * 0.1,
+        ln, "middle", labelSize, labelFill);
+      t.setAttribute("class", "tile-label");
+    });
+  }
+  cont.appendChild(s);
+}
+
+function openNpProfile(np) {
+  const sel = $("#np-select");
+  if (![...sel.options].some((o) => o.value === np)) return;
+  sel.value = np;
+  renderNp(np);
+  document.querySelector('#tabs button[data-tab="np"]').click();
+  window.scrollTo(0, 0);
+}
+
 /* ---------- загрузка ---------- */
-fetch("data/aggregates.json")
-  .then((r) => r.json())
-  .then((d) => {
+Promise.all([
+  fetch("data/aggregates.json").then((r) => r.json()),
+  fetch("data/np_tiles.json").then((r) => {
+    if (!r.ok) throw new Error("np_tiles.json " + r.status);
+    return r.json();
+  }),
+])
+  .then(([d, tiles]) => {
     DATA = d;
+    TILES = tiles;
     const slices = d.registry_slices;
     $("#slices-label").textContent = "срезы: " + slices.join(", ");
 
@@ -285,6 +549,16 @@ fetch("data/aggregates.json")
     sel.addEventListener("change", () => renderOverview(sel.value));
     $("#ov-map-toggle").addEventListener("change", (e) => $("#ov-map").classList.toggle("hidden", !e.target.checked));
     renderOverview(sel.value);
+
+    const mapSlice = $("#map-slice");
+    slices.forEach((s) => mapSlice.add(new Option(s, s)));
+    mapSlice.value = slices[slices.length - 1];
+    const mapInd = $("#map-indicator");
+    MAP_INDICATORS.forEach((i) => mapInd.add(new Option(i.name, i.id)));
+    mapSlice.addEventListener("change", renderTileMap);
+    mapInd.addEventListener("change", renderTileMap);
+    $("#map-norm").addEventListener("change", renderTileMap);
+    renderTileMap();
 
     const npSel = $("#np-select");
     const lastTotals = d.totals[slices[slices.length - 1]].by_np;
@@ -301,5 +575,5 @@ fetch("data/aggregates.json")
     renderMigration();
   })
   .catch((e) => {
-    document.querySelector("main").innerHTML = `<div class="note">Не удалось загрузить data/aggregates.json: ${e}</div>`;
+    document.querySelector("main").innerHTML = `<div class="note">Не удалось загрузить данные: ${e}</div>`;
   });
