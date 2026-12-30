@@ -17,6 +17,7 @@
   <button data-tab="map">Карта НП</button>
   <button data-tab="np">Населённые пункты</button>
   <button data-tab="compare">Сравнение лет</button>
+  <button data-tab="fc">Прогноз</button>
   <button data-tab="deaths">Смертность</button>
   <button data-tab="migration">Миграция и рождаемость</button>
 </nav>
@@ -87,6 +88,42 @@
       <h2>Численность по срезам</h2>
       <div id="cmp-chart"></div>
       <div id="cmp-table"></div>
+    </div>
+  </section>
+
+  <!-- ПРОГНОЗ -->
+  <section id="tab-fc" class="tab">
+    <div class="controls">
+      <div class="fc-btns">
+        <button id="fc-base" class="fc-btn active">Базовый</button>
+        <button id="fc-opt" class="fc-btn">Оптимистичный</button>
+        <button id="fc-pes" class="fc-btn">Пессимистичный</button>
+      </div>
+      <label class="fc-slider">Рождаемость (СКР):
+        <input type="range" id="fc-skr" min="0.5" max="1.5" step="0.05" value="1">
+        <span id="fc-skr-v">1,00×</span>
+      </label>
+      <label class="fc-slider">ОПЖ:
+        <input type="range" id="fc-opj" min="-5" max="5" step="0.5" value="0">
+        <span id="fc-opj-v">0 лет</span>
+      </label>
+      <label class="fc-slider">Миграция:
+        <input type="range" id="fc-mig" min="0" max="2" step="0.1" value="1">
+        <span id="fc-mig-v">1,0×</span>
+      </label>
+    </div>
+    <div class="note">Когортная модель (компоненты роста, шаг 5 лет) от среза 12.2026. Рождаемость — прокси по новым ЕНП; коэффициенты смертности возрастные из выгрузок ТФОМС (занижают районную смертность: часть умерших стариков прикреплена в Томске — уровень осторожно, динамика сценариев корректна); миграция — экстраполяция среднего сальдо по НП. Вилка между сценариями показана голубой зоной.</div>
+    <div id="fc-kpis" class="kpis"></div>
+    <div class="grid-2">
+      <div class="card">
+        <h2>Численность: история и прогноз</h2>
+        <div id="fc-chart"></div>
+        <div id="fc-legend" class="legend"></div>
+      </div>
+      <div class="card">
+        <h2>Населённые пункты на 2040 (прогноз)</h2>
+        <div id="fc-np"></div>
+      </div>
     </div>
   </section>
 

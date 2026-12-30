@@ -529,6 +529,224 @@ function openNpProfile(np) {
   window.scrollTo(0, 0);
 }
 
+/* ---------- когортный прогноз до 2040 (компоненты роста) ---------- */
+const FC_AGES = ["0–4","5–9","10–14","15–19","20–24","25–29","30–34","35–39","40–44","45–49","50–54","55–59","60–64","65–69","70–74","75+"];
+const FC_STEPS = [5, 5, 4];                 // 12.2026 -> 12.2031 -> 12.2036 -> 12.2040
+const FC_FERT_AGES = [3, 4, 5, 6, 7];       // женщины 15–39
+const FC_MIG_AGES = [4, 5, 6, 7, 8, 9];     // 20–49 — куда прикладываем миграцию
+const FC_OPJ_RATE = 0.10;                   // эвристика: множитель смертности exp(-0.10·ΔОПЖ)
+const FC_SCENARIOS = {
+  base: { skr: 1, opj: 0, mig: 1 },
+  opt:  { skr: 1.25, opj: 3, mig: 0 },
+  pes:  { skr: 0.75, opj: -2, mig: 1.5 },
+};
+
+let FC_BASE = null;
+
+const fcTotal = (pf) => pf.m.reduce((a, b) => a + b, 0) + pf.f.reduce((a, b) => a + b, 0);
+const fcSliceYear = (sl) => { const [y, mo] = sl.split("-").map(Number); return y + (mo - 1) / 12; };
+
+/* длительность интервала миграции в годах: "2026-01→2026-12" -> 11/12 */
+function fcMigYears(key) {
+  const [a, b] = key.split("→");
+  const [ya, ma] = a.trim().split("-").map(Number);
+  const [yb, mb] = b.trim().split("-").map(Number);
+  return ((yb - ya) * 12 + (mb - ma)) / 12;
+}
+
+/* базовые коэффициенты из aggregates: пирамида 12.2026, смертность, рождаемость, миграция */
+function fcBuildBase() {
+  const slices = DATA.registry_slices;
+  const last = slices[slices.length - 1];
+  const nA = FC_AGES.length;
+  const pop0 = {};
+  for (const np of Object.keys(TILES)) pop0[np] = { m: new Array(nA).fill(0), f: new Array(nA).fill(0) };
+  // адреса вне 38 официальных НП (улицы, прикреплённые из других городов) — в отдельную группу
+  const REST = "(прочие адреса)";
+  pop0[REST] = { m: new Array(nA).fill(0), f: new Array(nA).fill(0) };
+  for (const r of DATA.pyramids[last]) {
+    const i = FC_AGES.indexOf(r.age);
+    if (i < 0) continue;
+    (pop0[r.np] || pop0[REST])[r.sex][i] += r.n;
+  }
+  // возрастные коэффициенты смертности: средние смерти за последние полные годы
+  // / численность групп последнего среза (вся раскладка по НП)
+  const years = [...new Set(DATA.deaths.by_year_age.map((r) => r.year))].sort();
+  const maxYear = years[years.length - 1];
+  const useYears = years.filter((y) => +y >= 2023 && y < maxYear);
+  const uy = useYears.length ? useYears : years.slice(-3);
+  const deathsAvg = new Array(nA).fill(0);
+  for (const r of DATA.deaths.by_year_age) {
+    if (!uy.includes(r.year)) continue;
+    const i = FC_AGES.indexOf(r.age);
+    if (i >= 0) deathsAvg[i] += r.n;
+  }
+  deathsAvg.forEach((v, i) => { deathsAvg[i] = v / uy.length; });
+  const grpTot = new Array(nA).fill(0);
+  for (const pf of Object.values(pop0)) for (let i = 0; i < nA; i++) grpTot[i] += pf.m[i] + pf.f[i];
+  const mortRate = deathsAvg.map((d, i) => (grpTot[i] > 0 ? d / grpTot[i] : 0));
+  // рождаемость: новые ЕНП (рождения + первичное прикрепление) / женщины 15–39
+  const newEnp = Object.values(DATA.births_new_enp);
+  const yearsTotal = Object.keys(DATA.migration_by_np)
+    .map((k) => fcMigYears(k)).reduce((a, b) => a + b, 0);
+  const birthsPerYear = newEnp.reduce((a, b) => a + b, 0) / yearsTotal;
+  let women = 0;
+  for (const pf of Object.values(pop0)) for (const i of FC_FERT_AGES) women += pf.f[i];
+  const fertRate = women > 0 ? birthsPerYear / women : 0;
+  // миграция: среднегодовое сальдо по НП (аннуализировано по длине интервалов)
+  const migYear = {};
+  const intervals = Object.keys(DATA.migration_by_np);
+  for (const np of Object.keys(pop0)) migYear[np] = 0;
+  for (const [npRaw, v] of Object.entries(
+    intervals.reduce((acc, k) => {
+      const m = DATA.migration_by_np[k], y = fcMigYears(k);
+      for (const [np, n] of Object.entries(m.arrived || {})) acc[np] = (acc[np] || 0) + n / y;
+      for (const [np, n] of Object.entries(m.left || {})) acc[np] = (acc[np] || 0) - n / y;
+      return acc;
+    }, {}))) {
+    migYear[pop0[npRaw] ? npRaw : REST] = (migYear[pop0[npRaw] ? npRaw : REST] || 0) + v / intervals.length;
+  }
+  return { pop0, mortRate, fertRate, migYear, mortYears: uy };
+}
+
+/* один когортный шаг: старение + смертность + рождаемость + миграция */
+function fcStep(pop, base, p, years) {
+  const nA = FC_AGES.length;
+  const mortF = Math.exp(-FC_OPJ_RATE * p.opj);
+  const out = {};
+  for (const [np, pf] of Object.entries(pop)) {
+    const m = new Array(nA).fill(0), f = new Array(nA).fill(0);
+    for (let i = 0; i < nA; i++) {
+      const surv = Math.exp(-base.mortRate[i] * mortF * years);
+      const tm = pf.m[i] * surv, tf = pf.f[i] * surv;
+      if (i < nA - 1) { m[i + 1] += tm; f[i + 1] += tf; }
+      else { m[i] += tm; f[i] += tf; } // 75+ накапливает
+    }
+    let w = 0;
+    for (const i of FC_FERT_AGES) w += f[i];
+    const births = w * base.fertRate * p.skr * years;
+    m[0] += births * 0.51;
+    f[0] += births * 0.49;
+    const net = (base.migYear[np] || 0) * p.mig * years;
+    if (net !== 0) {
+      let migPop = 0;
+      for (const i of FC_MIG_AGES) migPop += m[i] + f[i];
+      if (migPop > 0) {
+        for (const i of FC_MIG_AGES) {
+          const d = net * ((m[i] + f[i]) / migPop) / 2;
+          m[i] = Math.max(0, m[i] + d);
+          f[i] = Math.max(0, f[i] + d);
+        }
+      }
+    }
+    out[np] = { m, f };
+  }
+  return out;
+}
+
+/* прогон до 2040: точки по годам + состав по НП и возрастам на финал */
+function fcRun(base, p) {
+  let pop = base.pop0;
+  let y = fcSliceYear(DATA.registry_slices[DATA.registry_slices.length - 1]);
+  const years = [y], totals = [], share65 = [];
+  const pushStat = () => {
+    let t = 0, s65 = 0;
+    for (const pf of Object.values(pop)) {
+      t += fcTotal(pf);
+      for (let i = 12; i < FC_AGES.length; i++) s65 += pf.m[i] + pf.f[i];
+    }
+    totals.push(t);
+    share65.push(t > 0 ? (s65 / t) * 100 : 0);
+  };
+  pushStat();
+  for (const st of FC_STEPS) {
+    pop = fcStep(pop, base, p, st);
+    y += st;
+    years.push(y);
+    pushStat();
+  }
+  const byNp = {};
+  for (const [np, pf] of Object.entries(pop)) byNp[np] = fcTotal(pf);
+  return { years, totals, share65, byNp };
+}
+
+function drawForecastChart(hist, cur, band) {
+  const cont = $("#fc-chart");
+  cont.innerHTML = "";
+  const W = 620, H = 340, padL = 52, padB = 40, padT = 18;
+  const all = hist.concat(cur);
+  const minX = hist[0].x - 0.2, maxX = cur[cur.length - 1].x + 0.2;
+  let maxY = Math.max(...all.map((p) => p.n), ...band.high.map((p) => p.n)) * 1.04;
+  let minY = Math.min(...all.map((p) => p.n), ...band.low.map((p) => p.n)) * 0.92;
+  const s = svgRoot(W, H);
+  const sx = (x) => padL + ((x - minX) / (maxX - minX)) * (W - padL - 14);
+  const sy = (v) => padT + ((maxY - v) / (maxY - minY)) * (H - padT - padB);
+  const y0 = padT + H - padT - padB;
+  s.appendChild(svgEl("line", { x1: padL, y1: y0, x2: W - 8, y2: y0, stroke: "#e2e8f0" }));
+  const ticks = [2023, 2026, 2031, 2036, 2040];
+  const tv = (maxY - minY) / 4;
+  for (let k = 0; k <= 4; k++) {
+    const v = minY + tv * k;
+    s.appendChild(svgEl("line", { x1: padL, y1: sy(v), x2: W - 8, y2: sy(v), stroke: "#f1f5f9" }));
+    text(s, padL - 6, sy(v) + 4, fmt(Math.round(v)), "end", 10);
+  }
+  ticks.forEach((t) => {
+    if (t < minX || t > maxX) return;
+    text(s, sx(t), y0 + 16, String(t), "middle", 10);
+  });
+  // вилка сценариев
+  const bp = band.high.map((p) => sx(p.x) + "," + sy(p.n)).join(" ") + " " +
+    band.low.slice().reverse().map((p) => sx(p.x) + "," + sy(p.n)).join(" ");
+  s.appendChild(svgEl("polygon", { points: bp, fill: "#93c5fd", opacity: 0.28 }));
+  const line = (pts, color, dash, width) => {
+    const d = pts.map((p, i) => (i ? "L" : "M") + sx(p.x).toFixed(1) + " " + sy(p.n).toFixed(1)).join(" ");
+    s.appendChild(svgEl("path", { d, fill: "none", stroke: color, "stroke-width": width, ...(dash ? { "stroke-dasharray": "5 4" } : {}) }));
+    pts.forEach((p) => s.appendChild(svgEl("circle", { cx: sx(p.x), cy: sy(p.n), r: 3.5, fill: color })));
+  };
+  line(hist, "#2563eb", false, 2.5);
+  line(cur, "#1e40af", true, 2.5);
+  cur.forEach((p) => text(s, sx(p.x), sy(p.n) - 9, fmt(Math.round(p.n)), "middle", 10, "#1e40af"));
+  cont.appendChild(s);
+}
+
+function renderForecast() {
+  if (!FC_BASE) FC_BASE = fcBuildBase();
+  const p = { skr: +$("#fc-skr").value, opj: +$("#fc-opj").value, mig: +$("#fc-mig").value };
+  $("#fc-skr-v").textContent = p.skr.toFixed(2).replace(".", ",") + "×";
+  $("#fc-opj-v").textContent = (p.opj > 0 ? "+" : "") + String(p.opj).replace(".", ",") + " лет";
+  $("#fc-mig-v").textContent = p.mig.toFixed(1).replace(".", ",") + "×";
+  const cur = fcRun(FC_BASE, p);
+  const opt = fcRun(FC_BASE, FC_SCENARIOS.opt);
+  const pes = fcRun(FC_BASE, FC_SCENARIOS.pes);
+  const toPts = (years, totals) => years.map((y, i) => ({ x: y, n: totals[i] }));
+  const hist = DATA.registry_slices.map((sl) => ({ x: fcSliceYear(sl), n: DATA.totals[sl].total }));
+  drawForecastChart(hist, toPts(cur.years, cur.totals),
+    { high: toPts(opt.years, opt.totals), low: toPts(pes.years, pes.totals) });
+  const last = cur.totals.length - 1;
+  const tNow = cur.totals[0], t2040 = cur.totals[last];
+  const d = t2040 - tNow;
+  $("#fc-kpis").innerHTML =
+    kpi(fmt(Math.round(t2040)), "прогноз на 2040", (d > 0 ? "+" : "") + fmt(Math.round(d)) + " к 2026", d < 0 ? "снижение" : "рост", d < 0 ? "down" : "up") +
+    kpi(cur.share65[last].toFixed(1) + "%", "доля 65+ в 2040", "сейчас " + cur.share65[0].toFixed(1) + "%") +
+    kpi(fmt(Math.round(opt.totals[last])) + " … " + fmt(Math.round(pes.totals[last])), "вилка сценариев на 2040");
+  const items = Object.entries(cur.byNp).sort((a, b) => b[1] - a[1]);
+  drawHBars($("#fc-np"), items.map(([n, v]) => [n, Math.round(v)]), "#1e40af", 190);
+  $("#fc-legend").innerHTML =
+    `<span style="color:#2563eb">история (реестры)</span>` +
+    `<span style="color:#1e40af">прогноз (текущие параметры)</span>` +
+    `<span style="color:#93c5fd">вилка: оптимистичный…пессимистичный</span>`;
+}
+
+function fcSetScenario(name) {
+  const s = FC_SCENARIOS[name];
+  $("#fc-skr").value = s.skr;
+  $("#fc-opj").value = s.opj;
+  $("#fc-mig").value = s.mig;
+  document.querySelectorAll(".fc-btn").forEach((b) => b.classList.remove("active"));
+  $("#fc-" + name).classList.add("active");
+  renderForecast();
+}
+
 /* ---------- загрузка ---------- */
 Promise.all([
   fetch("data/aggregates.json").then((r) => r.json()),
@@ -559,6 +777,15 @@ Promise.all([
     mapInd.addEventListener("change", renderTileMap);
     $("#map-norm").addEventListener("change", renderTileMap);
     renderTileMap();
+
+    ["fc-skr", "fc-opj", "fc-mig"].forEach((id) =>
+      $("#" + id).addEventListener("input", () => {
+        document.querySelectorAll(".fc-btn").forEach((b) => b.classList.remove("active"));
+        renderForecast();
+      }));
+    ["fc-base", "fc-opt", "fc-pes"].forEach((id) =>
+      $("#" + id).addEventListener("click", () => fcSetScenario(id.slice(3))));
+    renderForecast();
 
     const npSel = $("#np-select");
     const lastTotals = d.totals[slices[slices.length - 1]].by_np;
